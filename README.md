@@ -697,6 +697,18 @@ Chat, goal decomposition, and side questions are stored on the same task and are
 The per-worker average is not restored (usage rows have no run boundary), so the estimate starts
 from the defaults until a worker finishes in this process.
 
+**Prompt caching (off by default)**: `ARTEX_CACHE_PREFIX=1` splits each worker's system prompt
+into a cached static role prefix and a dynamic tail, marking the prefix with an Anthropic
+`cache_control` breakpoint. A worker's repeated turns then reuse the cached prefix, and sibling
+workers in the same task share it (written once, read by the rest). Without the flag no cache
+breakpoint is emitted on worker calls, so every turn re-sends the whole system prompt at full
+input price. Only the worker's static role prefix is cached — not tool definitions, the
+conversation transcript, or the planner's prompt. The saving shows up as `cache_read` tokens in
+`llm_usage`, billed at the provider's cache-read rate. Measured effect on a short Bedrock/Sonnet
+worker run (6 turns): ~53% off the worker's LLM cost; more on longer runs and with multiple
+workers. Requires a provider and model that support prompt caching (Anthropic direct or via
+Bedrock).
+
 **Common flags**: `./start.sh -addr :8787 -proxy :8788` (`-addr` frontend/API, `-proxy` traffic
 recording proxy).
 

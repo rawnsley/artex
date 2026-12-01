@@ -73,6 +73,10 @@ services:
       # Noise profile for target requests: off (default) | quiet | balanced | aggressive.
       ARTEX_NOISE_PROFILE: ${ARTEX_NOISE_PROFILE:-}
       ARTEX_TARGET_USER_AGENT: ${ARTEX_TARGET_USER_AGENT:-}
+      # Prompt caching: ARTEX_CACHE_PREFIX=1 splits each worker's system prompt
+      # into a cached static role prefix + dynamic tail, so repeated turns and
+      # sibling workers reuse the cached prefix (Anthropic ephemeral cache).
+      ARTEX_CACHE_PREFIX: ${ARTEX_CACHE_PREFIX:-}
       # Hierarchical run budgets: unset or 0 = unlimited (no change). See README.
       ARTEX_TASK_BUDGET_TOKENS: ${ARTEX_TASK_BUDGET_TOKENS:-}
       ARTEX_TASK_BUDGET_TURNS: ${ARTEX_TASK_BUDGET_TURNS:-}
