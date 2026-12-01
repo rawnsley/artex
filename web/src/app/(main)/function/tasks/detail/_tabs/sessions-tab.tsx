@@ -63,6 +63,7 @@ import type {
   ChatAttachment,
   IntentAsset,
   InterceptApprovalRow,
+  ModelTokenStat,
   Session,
   SessionStatus,
   SessionTokenUsage,
@@ -470,11 +471,11 @@ function WorkerAssetBadge({ assets }: { assets: IntentAsset[] }) {
 export function SessionsTab({
   taskId,
   taskPaused = false,
-  profile,
+  profiles = [],
 }: {
   taskId: string;
   taskPaused?: boolean;
-  profile?: LLMProfile;
+  profiles?: LLMProfile[];
 }) {
   const approvalFocus = useApprovalFocus({ taskId });
   const [selectedSessionId, setActiveId] = React.useState(MAIN_ID);
@@ -643,6 +644,10 @@ export function SessionsTab({
   const [sseLive, setSseLive] = React.useState(false);
   // Whole-task token total (all agents), polled from the backend aggregate.
   const [taskTokens, setTaskTokens] = React.useState<TokenTotal | null>(null);
+  // Per-model token usage (exact metering ledger) — the cost basis, so a task that
+  // mixes models (e.g. Opus planner + Sonnet workers) is priced per model rather than
+  // at a single profile's rate. Matches the Overview tab's cost figure.
+  const [modelTokens, setModelTokens] = React.useState<ModelTokenStat[]>([]);
   const [sessionTokens, setSessionTokens] = React.useState<Record<string, SessionTokenUsage>>({});
   const [llmResolutions, setLLMResolutions] = React.useState<TaskLLMResolutions | null>(null);
   // Pending intercept requests for this task — used to show warning icons on sessions.
@@ -799,6 +804,26 @@ export function SessionsTab({
         })
         .catch(() => {
           // Polling is best-effort; the next interval retries automatically.
+        });
+    void load();
+    const stopPolling = setVisibleInterval(load, 5000);
+    return () => {
+      alive = false;
+      stopPolling();
+    };
+  }, [taskId]);
+
+  // ── per-model token usage (for a per-model Task total cost) ──────────────────────
+  React.useEffect(() => {
+    let alive = true;
+    const load = () =>
+      api
+        .tokensByModel(taskId)
+        .then((r) => {
+          if (alive) setModelTokens(r.models);
+        })
+        .catch(() => {
+          // Best-effort (errors without PG); the next interval retries. Cost just hides.
         });
     void load();
     const stopPolling = setVisibleInterval(load, 5000);
@@ -1408,6 +1433,22 @@ export function SessionsTab({
     [sessionTokens, store],
   );
 
+  // Task total EUR cost, summed per model from the metering ledger so a mixed-model
+  // task (e.g. Opus planner + Sonnet workers) is priced at each model's own rate
+  // rather than one profile's. `priced` is true once any model has a priced profile.
+  const taskCost = React.useMemo(() => {
+    const priceByModel = new Map(profiles.map((p) => [p.model, p]));
+    return modelTokens.reduce(
+      (acc, m) => {
+        const c = tokenCostEur(m, priceByModel.get(m.model));
+        acc.total += c.total;
+        acc.priced = acc.priced || c.priced;
+        return acc;
+      },
+      { total: 0, priced: false },
+    );
+  }, [modelTokens, profiles]);
+
   const activeTokens = tokenForSession(activeKey);
   const tokenTotal = {
     i: activeTokens.input_tokens,
@@ -1639,7 +1680,7 @@ export function SessionsTab({
             </div>
             {taskTokens &&
               (() => {
-                const cost = tokenCostEur(taskTokens, profile);
+                const cost = taskCost;
                 return (
                   <Tooltip>
                     <TooltipTrigger asChild>
