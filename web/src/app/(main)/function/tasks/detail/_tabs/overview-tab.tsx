@@ -29,13 +29,14 @@ import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
-import { formatTokens } from "@/lib/format";
+import { formatEur, formatTokens, tokenCostEur } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
 import { taskAssetTypeLabel } from "@/lib/task-assets";
 import type {
   AssetInterceptKind,
   AssetInterceptRule,
   Finding,
+  LLMProfile,
   ModelTokenStat,
   NewAssetType,
   Stats,
@@ -101,7 +102,7 @@ function StatCard({
   );
 }
 
-export function OverviewTab({ taskId }: { taskId: string }) {
+export function OverviewTab({ taskId, profiles = [] }: { taskId: string; profiles?: LLMProfile[] }) {
   const [task, setTask] = React.useState<Task | null>(null);
   const [stats, setStats] = React.useState<Stats | null>(null);
   const [intents, setIntents] = React.useState<TaskNode[]>([]);
@@ -428,6 +429,23 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       return acc;
     },
     { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0 },
+  );
+  // EUR cost from the active profiles' prices, keyed by model. A model with no
+  // priced profile shows "—". `total` is Σ(input + output); the cache-read cost
+  // is a breakdown of the input cost, not added on top (see tokenCostEur).
+  const priceByModel = React.useMemo(() => new Map(profiles.map((p) => [p.model, p])), [profiles]);
+  const modelCost = React.useCallback((m: ModelTokenStat) => tokenCostEur(m, priceByModel.get(m.model)), [priceByModel]);
+  const costTotals = modelTokens.reduce(
+    (acc, m) => {
+      const c = modelCost(m);
+      acc.input += c.input;
+      acc.output += c.output;
+      acc.cacheRead += c.cacheRead;
+      acc.total += c.total;
+      acc.priced = acc.priced || c.priced;
+      return acc;
+    },
+    { input: 0, output: 0, cacheRead: 0, total: 0, priced: false },
   );
 
   return (
@@ -781,19 +799,28 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         <CardContent className="flex flex-col gap-3">
           {modelTokens.length > 0 ? (
             <>
-              {/* Totals overview */}
+              {/* Totals overview: token count with its EUR cost (amber) alongside. */}
               <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
                 <span className="tabular-nums">
                   <span className="text-muted-foreground">{t("Input")} </span>
                   <span className="font-semibold">{formatTokens(tokenTotals.input)}</span>
+                  {costTotals.priced && (
+                    <span className="ml-1 text-amber-600 dark:text-amber-500">{formatEur(costTotals.input)}</span>
+                  )}
                 </span>
                 <span className="tabular-nums">
                   <span className="text-muted-foreground">{t("Output")} </span>
                   <span className="font-semibold">{formatTokens(tokenTotals.output)}</span>
+                  {costTotals.priced && (
+                    <span className="ml-1 text-amber-600 dark:text-amber-500">{formatEur(costTotals.output)}</span>
+                  )}
                 </span>
                 <span className="tabular-nums">
                   <span className="text-muted-foreground">{t("Cache read")} </span>
                   <span className="font-semibold">{formatTokens(tokenTotals.cacheRead)}</span>
+                  {costTotals.priced && (
+                    <span className="ml-1 text-amber-600 dark:text-amber-500">{formatEur(costTotals.cacheRead)}</span>
+                  )}
                 </span>
                 <span className="tabular-nums">
                   <span className="text-muted-foreground">{t("Cache hit rate")} </span>
@@ -801,6 +828,12 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     {cacheHitRate(tokenTotals.cacheRead, tokenTotals.input)}
                   </span>
                 </span>
+                {costTotals.priced && (
+                  <span className="tabular-nums">
+                    <span className="text-muted-foreground">{t("Cost")} </span>
+                    <span className="font-semibold text-amber-600 dark:text-amber-500">{formatEur(costTotals.total)}</span>
+                  </span>
+                )}
               </div>
               {/* Per-model detail table */}
               <div className="overflow-x-auto">
@@ -816,20 +849,31 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {modelTokens.map((m) => (
-                      <tr key={m.model} className="border-b last:border-0">
-                        <td className="max-w-[16rem] truncate py-1.5 pr-3 font-mono text-xs" title={m.model}>
-                          {m.model}
-                        </td>
-                        <td className="py-1.5 pr-3 text-right tabular-nums">{m.calls}</td>
-                        <td className="py-1.5 pr-3 text-right tabular-nums">{formatTokens(m.input_tokens)}</td>
-                        <td className="py-1.5 pr-3 text-right tabular-nums">{formatTokens(m.output_tokens)}</td>
-                        <td className="py-1.5 pr-3 text-right tabular-nums">{formatTokens(m.cache_read_tokens)}</td>
-                        <td className="py-1.5 text-right tabular-nums text-emerald-500">
-                          {cacheHitRate(m.cache_read_tokens, m.input_tokens)}
-                        </td>
-                      </tr>
-                    ))}
+                    {modelTokens.map((m) => {
+                      const c = modelCost(m);
+                      const cell = (tokens: number, eur: number) => (
+                        <div className="flex flex-col items-end leading-tight">
+                          <span>{formatTokens(tokens)}</span>
+                          {c.priced && (
+                            <span className="text-[11px] text-amber-600 dark:text-amber-500">{formatEur(eur)}</span>
+                          )}
+                        </div>
+                      );
+                      return (
+                        <tr key={m.model} className="border-b last:border-0">
+                          <td className="max-w-[16rem] truncate py-1.5 pr-3 align-top font-mono text-xs" title={m.model}>
+                            {m.model}
+                          </td>
+                          <td className="py-1.5 pr-3 text-right align-top tabular-nums">{m.calls}</td>
+                          <td className="py-1.5 pr-3 text-right tabular-nums">{cell(m.input_tokens, c.input)}</td>
+                          <td className="py-1.5 pr-3 text-right tabular-nums">{cell(m.output_tokens, c.output)}</td>
+                          <td className="py-1.5 pr-3 text-right tabular-nums">{cell(m.cache_read_tokens, c.cacheRead)}</td>
+                          <td className="py-1.5 text-right align-top tabular-nums text-emerald-500">
+                            {cacheHitRate(m.cache_read_tokens, m.input_tokens)}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

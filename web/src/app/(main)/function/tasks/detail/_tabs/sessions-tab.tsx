@@ -53,7 +53,7 @@ import { useSideQuestions } from "@/hooks/use-side-questions";
 import { intlLocale, t } from "@/i18n";
 import { api, openSSE } from "@/lib/api";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
-import { formatBytes, formatDurationMs, formatTokens } from "@/lib/format";
+import { formatBytes, formatDurationMs, formatEur, formatTokens, tokenCostEur } from "@/lib/format";
 import { MOCK } from "@/lib/mock/enabled";
 import { setVisibleInterval } from "@/lib/polling";
 import { isBtwCommand } from "@/lib/side-questions";
@@ -69,6 +69,7 @@ import type {
   TaskLLMResolution,
   TaskLLMResolutions,
   TaskNode,
+  LLMProfile,
   TokenTotal,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -466,7 +467,15 @@ function WorkerAssetBadge({ assets }: { assets: IntentAsset[] }) {
   );
 }
 
-export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; taskPaused?: boolean }) {
+export function SessionsTab({
+  taskId,
+  taskPaused = false,
+  profile,
+}: {
+  taskId: string;
+  taskPaused?: boolean;
+  profile?: LLMProfile;
+}) {
   const approvalFocus = useApprovalFocus({ taskId });
   const [selectedSessionId, setActiveId] = React.useState(MAIN_ID);
   const focusSession = React.useMemo<Session | undefined>(() => {
@@ -1628,29 +1637,42 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                 </span>
               )}
             </div>
-            {taskTokens && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
-                    <span>{t("Task total")}</span>
-                    <span>·</span>
-                    <TokenMetrics
-                      input={taskTokens.input_tokens}
-                      cache={taskTokens.cache_read_tokens}
-                      output={taskTokens.output_tokens}
-                    />
-                  </div>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {t("Input {input} · Output {output} · Cache read {cacheRead} · Cache write {cacheWrite}", {
-                    input: taskTokens.input_tokens.toLocaleString(intlLocale),
-                    output: taskTokens.output_tokens.toLocaleString(intlLocale),
-                    cacheRead: taskTokens.cache_read_tokens.toLocaleString(intlLocale),
-                    cacheWrite: taskTokens.cache_write_tokens.toLocaleString(intlLocale),
-                  })}
-                </TooltipContent>
-              </Tooltip>
-            )}
+            {taskTokens &&
+              (() => {
+                const cost = tokenCostEur(taskTokens, profile);
+                return (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
+                        <span>{t("Task total")}</span>
+                        <span>·</span>
+                        <TokenMetrics
+                          input={taskTokens.input_tokens}
+                          cache={taskTokens.cache_read_tokens}
+                          output={taskTokens.output_tokens}
+                        />
+                        {cost.priced && (
+                          <>
+                            <span>·</span>
+                            <span className="font-medium text-amber-600 dark:text-amber-500">
+                              {formatEur(cost.total)}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {t("Input {input} · Output {output} · Cache read {cacheRead} · Cache write {cacheWrite}", {
+                        input: taskTokens.input_tokens.toLocaleString(intlLocale),
+                        output: taskTokens.output_tokens.toLocaleString(intlLocale),
+                        cacheRead: taskTokens.cache_read_tokens.toLocaleString(intlLocale),
+                        cacheWrite: taskTokens.cache_write_tokens.toLocaleString(intlLocale),
+                      })}
+                      {cost.priced ? ` · ${formatEur(cost.total)}` : ""}
+                    </TooltipContent>
+                  </Tooltip>
+                );
+              })()}
           </div>
           <ScrollArea
             id="session-list-panel"

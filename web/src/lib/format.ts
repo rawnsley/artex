@@ -26,6 +26,52 @@ export function formatTokens(n: number): string {
   return String(n);
 }
 
+/** Compact EUR amount: €2.89, €0.08, "<€0.01" for a tiny non-zero value, €0.00 for zero. */
+export function formatEur(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return "€0.00";
+  if (n < 0.01) return "<€0.01";
+  return `€${n.toFixed(2)}`;
+}
+
+/** Per-million-token prices (EUR), as stored on an LLM profile. */
+export interface TokenPrices {
+  price_input_per_m?: number;
+  price_output_per_m?: number;
+  price_cache_read_per_m?: number;
+  price_cache_write_per_m?: number;
+}
+
+export interface TokenCostEur {
+  input: number; // full input-side cost: fresh input + cache read + cache write
+  output: number;
+  cacheRead: number; // the cache-read component (a subset of `input`, shown for insight)
+  total: number; // input + output
+  priced: boolean; // true when the profile carries at least one non-zero price
+}
+
+/**
+ * EUR cost of a token bundle given a profile's prices. input_tokens is gross
+ * (it already includes the cached subset — OpenAI prompt_tokens semantics), so
+ * the fresh (full-price) portion is input − cache_read − cache_write, clamped at
+ * 0; the cache read/write subsets are billed at their own cheaper rates. `total`
+ * is input + output, and `cacheRead` is a breakdown of `input`, not added on top.
+ */
+export function tokenCostEur(
+  tok: { input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number },
+  prices: TokenPrices | undefined,
+): TokenCostEur {
+  const inP = prices?.price_input_per_m ?? 0;
+  const outP = prices?.price_output_per_m ?? 0;
+  const crP = prices?.price_cache_read_per_m ?? 0;
+  const cwP = prices?.price_cache_write_per_m ?? 0;
+  const priced = inP > 0 || outP > 0 || crP > 0 || cwP > 0;
+  const fresh = Math.max(tok.input_tokens - tok.cache_read_tokens - tok.cache_write_tokens, 0);
+  const input = (fresh * inP + tok.cache_read_tokens * crP + tok.cache_write_tokens * cwP) / 1e6;
+  const output = (tok.output_tokens * outP) / 1e6;
+  const cacheRead = (tok.cache_read_tokens * crP) / 1e6;
+  return { input, output, cacheRead, total: input + output, priced };
+}
+
 /** Elapsed time from milliseconds: 42s, 3m05s, 2h07m. */
 export function formatDurationMs(ms: number): string {
   const s = Math.floor(ms / 1000);

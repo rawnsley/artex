@@ -249,6 +249,13 @@ function TaskDetailInner() {
       .catch(() => setProfiles([]));
   }, []);
 
+  // The task's active profile, for pricing token usage in the Sessions/Overview tabs.
+  const taskProfile = React.useMemo(() => {
+    if (!task) return undefined;
+    const activeId = task.active_llm_profile_id ? String(task.active_llm_profile_id) : taskProfileIDs(task)[0];
+    return profiles.find((p) => p.id === activeId);
+  }, [task, profiles]);
+
   React.useEffect(() => {
     let alive = true;
     const load = () =>
@@ -514,10 +521,10 @@ function TaskDetailInner() {
       {/* Tab content */}
       <div className="flex-1 p-4 lg:p-6">
         <TabsContent value="sessions" className="mt-0">
-          <SessionsTab taskId={id} taskPaused={task?.status === "paused"} />
+          <SessionsTab taskId={id} taskPaused={task?.status === "paused"} profile={taskProfile} />
         </TabsContent>
         <TabsContent value="overview" className="mt-0">
-          <OverviewTab taskId={id} />
+          <OverviewTab taskId={id} profiles={profiles} />
         </TabsContent>
         <TabsContent value="graph" className="mt-0">
           <GraphTab taskId={id} />
